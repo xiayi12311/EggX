@@ -1,17 +1,17 @@
 [Root]
-ProjectDisplayName=Test
-ProjectDescription=Test
+ProjectDisplayName=EggX
+ProjectDescription=EggX
 SourceTemplateDisplayName=
 DataTableRootDir=
-ProjectName=Test
+ProjectName=EggX
 ProjectTrueName=3F692EFF21FAE53B50C8B882D6DAE63DEF0EA36A714C84A702581FF9E16DD290
-ProjectShortPath=/Test/
-StartMapName=/Test/UGCmap
+ProjectShortPath=/EggX/
+StartMapName=/EggX/UGCmap
 MapMode=0
 bIsBigWorld=0
 Version=1.39.13.16229
 UpdateVersion=10
-GameModePath=/Test/Asset/Blueprint/UGCGameMode.UGCGameMode_C
+GameModePath=/EggX/Asset/Blueprint/UGCGameMode.UGCGameMode_C
 
 [FeatureFlags]
 bOpenItemEditorV1=0
