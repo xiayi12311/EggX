@@ -15,4 +15,4 @@ Script/gamemode/Action_SendEvent.lua
 Script/UI/WBP_Test1.lua
 Script/UI/WBP_Test1_2.lua
 [AssetRoots]
-../../../ShadowTrackerExtra/UGCProjects/Test/Asset|/Test/Asset
+../../../ShadowTrackerExtra/UGCProjects/EggX/Asset|/EggX/Asset
