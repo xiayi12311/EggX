@@ -1,8 +1,8 @@
 [LuaFiles]
-Saved/egg-studio/20261208-134233/BP_EggShell.lua
-Saved/egg-studio/20261208-143920/BP_EggShell.lua
 Script/Blueprint/MainWidget.lua
+Script/Blueprint/Prefabs/LevelEntities/BP_EggShell.lua
 Script/Blueprint/Prefabs/LevelEntities/BP_TextDamagableGift.lua
+Script/Blueprint/Prefabs/LevelEntities/BP_TextDamagableGift_2.lua
 Script/Blueprint/Test/BP_Test_Step.lua
 Script/Blueprint/UGCGameMode.lua
 Script/Blueprint/UGCGameState.lua
