@@ -6,13 +6,6 @@ local UGCPlayerController = {}
 
 function UGCPlayerController:ReceiveBeginPlay()
     UGCPlayerController.SuperClass.ReceiveBeginPlay(self)
-
-    if not UGCGameSystem.IsServer() then
-        local WidgetClass = UE.LoadClass(UGCGameSystem.GetUGCResourcesFullPath('Asset/UI/WBP_Test1.WBP_Test1_C'))
-        ---@type UUserWidget
-        local Widget = UserWidget.NewWidgetObjectBP(self, WidgetClass)
-        Widget:AddToViewport(10099)
-    end
 end
 
 --[[

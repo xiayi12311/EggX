@@ -428,6 +428,8 @@ local DEBRIS_STUCK_TIME = 0.5    -- s
 local DEBRIS_MAX_LIFE = 30.0     -- s
 -- 碎片统一的碰撞物体类型：同类之间才能单独关掉碰撞响应
 local CH_PHYS = (ECollisionChannel and ECollisionChannel.ECC_PhysicsBody) or 5
+-- 相机通道：玩家弹簧臂（CustomSpringArm）探的就是这个通道，蛋壳全让开，镜头才不会被壳顶近
+local CH_CAMERA = (ECollisionChannel and ECollisionChannel.ECC_Camera) or 4
 -- 准星射线能打到蛋的最远距离（从玩家眼位算）
 local ATTACK_REACH = 700.0
 -- 准星射线长度：起点在相机上、比角色靠后约 2.2m，要放长这一段才够得着同样距离的蛋
@@ -904,6 +906,8 @@ function BP_TextDamagableGift:CollectShells()
                 comp.bCanEverAffectNavigation = false
                 comp:SetCollisionProfileName('BlockAllDynamic')
                 comp:SetCollisionEnabled(1)
+                -- 弹簧臂扫的是 Camera 通道，壳片让开，靠近或站进蛋里时镜头才不会被顶到脸上
+                comp:SetCollisionResponseToChannel(CH_CAMERA, 0)
                 -- 脱落前默认关闭物理，碎片只在被打掉之后才交给刚体
                 UGCPhysicsUtility.SetSimulatePhysics(comp, false)
             end)
@@ -930,6 +934,8 @@ function BP_TextDamagableGift:SetupHitBody()
             -- 胶囊是实心圆柱，比壳面还外凸，对玩家放行后打穿的洞才走得进去；
             -- 完整蛋壳仍由壳片（对 Pawn 为 Block）挡人
             comp:SetCollisionResponseToChannel(2, 0)
+            -- 胶囊也挡在弹簧臂路径上，同样让开相机通道，壳剥光了镜头也不被顶
+            comp:SetCollisionResponseToChannel(CH_CAMERA, 0)
         end)
     end
     local boxCls = UE.LoadClass('/Script/Engine.BoxComponent')
@@ -950,10 +956,22 @@ function BP_TextDamagableGift:ReceiveBeginPlay()
     self:CollectShells()
     self:SetupHitBody()
     self:RefreshPeeled()
+    -- 客户端进局时本端还是完整的蛋，向服务器要一次全量剥落状态（重连同理）
+    if not UGCGameSystem.IsServer() then
+        local pc = UGCGameSystem.GetLocalPlayerController()
+        if pc then
+            UnrealNetwork.CallUnrealRPC(pc, self, 'RPC_RequestPeelSync')
+        end
+    end
 end
 
 function BP_TextDamagableGift:GetReplicatedProperties()
     return 'ShakeSpeed', 'ShakeAmplitude'
+end
+
+-- C2S RPC 必须登记，否则客户端发不到服务器
+function BP_TextDamagableGift:GetAvailableServerRPCs()
+    return 'RPC_RequestPeelSync'
 end
 
 function BP_TextDamagableGift:IsPeeled(layer, idx)
@@ -980,13 +998,14 @@ function BP_TextDamagableGift:SetBit(bits, bit)
 end
 
 -- 两端都跑：把已剥的块藏起来并掉落，同时把下一层露出来
-function BP_TextDamagableGift:RefreshPeeled(HitNormal)
+-- bSilent：只藏不打落。客户端补全量状态时用——那些碎片是别人剥的，早就掉完了
+function BP_TextDamagableGift:RefreshPeeled(HitNormal, bSilent)
     local s = BP_TextDamagableGift.Runtime(self)
     for layer = 1, LAYERS do
         for idx = 1, SHARDS do
             local bit = BP_TextDamagableGift.BitIndex(layer, idx)
             if not s.Hidden[bit] and self:IsPeeled(layer, idx) then
-                if self:HideChunkLocal(layer, idx, HitNormal) then
+                if self:HideChunkLocal(layer, idx, HitNormal, bSilent) then
                     s.Hidden[bit] = true
                 end
             end
@@ -995,14 +1014,21 @@ function BP_TextDamagableGift:RefreshPeeled(HitNormal)
 end
 
 -- 仅本文件使用：藏掉自己身上第 layer 层第 idx 格并掉落，再把下一层露出来
-function BP_TextDamagableGift:HideChunkLocal(layer, idx, HitNormal)
+function BP_TextDamagableGift:HideChunkLocal(layer, idx, HitNormal, bSilent)
     local s = BP_TextDamagableGift.Runtime(self)
     local bit = BP_TextDamagableGift.BitIndex(layer, idx)
     local comp = s.Comps[bit]
     if not comp then
         return false
     end
-    self:DropChunk(comp, HitNormal)
+    if bSilent then
+        pcall(function()
+            comp:SetVisibility(false, false)
+            comp:SetCollisionEnabled(0)
+        end)
+    else
+        self:DropChunk(comp, HitNormal)
+    end
     -- 剥掉这一层后，同位置更里面那层才有机会被看到
     local nextComp = s.Comps[BP_TextDamagableGift.BitIndex(layer + 1, idx)]
     if nextComp and layer < LAYERS then
@@ -1050,6 +1076,8 @@ function BP_TextDamagableGift:StartChunkPhysics(item)
         comp:SetCollisionEnabled(3)
         -- BlockAll 会把 Pawn 通道重置成 Block，这里再让开，落地碎片才不挡玩家
         comp:SetCollisionResponseToChannel(2, 0)
+        -- 同理，Camera 通道也被重置了，落地碎片也不能挡弹簧臂
+        comp:SetCollisionResponseToChannel(CH_CAMERA, 0)
         -- 碎片统一成物理体类型（必须在 BlockAll 之后，否则被重置成 WorldStatic）
         comp:SetCollisionObjectType(CH_PHYS)
     end)
@@ -1067,16 +1095,60 @@ function BP_TextDamagableGift:StartChunkPhysics(item)
     end)
 end
 
--- 按片号剥掉该格最外层
-function BP_TextDamagableGift:ApplyHit(idx, HitNormal)
+-- 按「层 + 片号」剥掉一片（双端共用的落地动作：置位 -> 藏起并掉落）
+function BP_TextDamagableGift:PeelLayerLocal(layer, idx, HitNormal)
     local s = BP_TextDamagableGift.Runtime(self)
-    local layer = self:GetPeelLayer(idx)
-    if layer < 0 then
+    if layer < 1 or layer > LAYERS or self:IsPeeled(layer, idx) then
         return
     end
     s.Bits = self:SetBit(s.Bits, BP_TextDamagableGift.BitIndex(layer, idx))
     print('GIFT_PEEL idx=' .. tostring(idx) .. ' layer=' .. tostring(layer))
     self:RefreshPeeled(HitNormal)
+end
+
+-- 按片号剥掉该格最外层
+function BP_TextDamagableGift:ApplyHit(idx, HitNormal)
+    local layer = self:GetPeelLayer(idx)
+    if layer < 0 then
+        return
+    end
+    self:PeelLayerLocal(layer, idx, HitNormal)
+    if UGCGameSystem.IsServer() then
+        local nx, ny, nz = 0.0, 0.0, 0.0
+        if HitNormal then
+            nx, ny, nz = HitNormal.X, HitNormal.Y, HitNormal.Z
+        end
+        UnrealNetwork.CallUnrealRPC_Multicast(self, 'RPC_Peel', layer, idx, nx, ny, nz)
+    end
+end
+
+-- S2C：服务器剥掉哪片，客户端就在本地照着剥（碎片与隐藏是本端视觉，本来就不复制）
+function BP_TextDamagableGift:RPC_Peel(layer, idx, nx, ny, nz)
+    if UGCGameSystem.IsServer() then
+        return
+    end
+    self:PeelLayerLocal(layer, idx, Vector.New(nx, ny, nz))
+end
+
+-- S2C：全量对齐（客户端进局/重连后补一次，只藏不打落）
+function BP_TextDamagableGift:RPC_PeelAll(bits)
+    if UGCGameSystem.IsServer() then
+        return
+    end
+    local s = BP_TextDamagableGift.Runtime(self)
+    if type(bits) == 'string' and #bits == CHUNK_NUM then
+        s.Bits = bits
+    end
+    self:RefreshPeeled(nil, true)
+end
+
+-- C2S：客户端进局后请求一次全量剥落状态
+function BP_TextDamagableGift:RPC_RequestPeelSync()
+    if not UGCGameSystem.IsServer() then
+        return
+    end
+    local s = BP_TextDamagableGift.Runtime(self)
+    UnrealNetwork.CallUnrealRPC_Multicast(self, 'RPC_PeelAll', s.Bits)
 end
 
 -- 仅本文件使用：命中点 -> 最近种子（球面 Voronoi 归属），返回 1..SHARDS
@@ -1205,7 +1277,11 @@ function BP_TextDamagableGift:PeelByCrosshair(pawn)
 end
 
 -- 仅本文件使用：玩家进入近战状态的那一帧当作「被打了」
+-- 只服务器判定，客户端不再自己剥（否则两端各剥一份、位状态分叉）
 function BP_TextDamagableGift:TryPeelByMelee()
+    if not UGCGameSystem.IsServer() then
+        return
+    end
     local s = BP_TextDamagableGift.Runtime(self)
     local origin = self:K2_GetActorLocation()
     local hitPawn = nil

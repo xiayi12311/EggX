@@ -1,5 +1,6 @@
 [LuaFiles]
 Script/Blueprint/MainWidget.lua
+Script/Blueprint/Prefabs/Items/YX_AKM.lua
 Script/Blueprint/Prefabs/LevelEntities/BP_EggShell.lua
 Script/Blueprint/Prefabs/LevelEntities/BP_TextDamagableGift.lua
 Script/Blueprint/Prefabs/LevelEntities/BP_TextDamagableGift_2.lua
